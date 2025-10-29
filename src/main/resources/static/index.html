@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Coding Arena</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Ace Editor CDN (Code Editor) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ace.js"></script>
+    <!-- SockJS and STOMP for WebSockets -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.6.1/sockjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+
+    <style>
+        /* Custom styles for the code editor area */
+        #editor-container {
+            height: 60vh;
+            width: 100%;
+            border-radius: 0.5rem;
+            border: 1px solid #475569; /* slate-600 */
+        }
+        .ace_editor {
+            font-family: 'Inter', monospace;
+            font-size: 14px;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-50 text-gray-800 font-sans min-h-screen flex flex-col">
+<!-- Header -->
+<header class="bg-indigo-700 text-white p-4 shadow-lg sticky top-0 z-10">
+    <div class="container mx-auto flex justify-between items-center">
+        <h1 class="text-2xl font-bold tracking-tight">Live Code Arena</h1>
+        <nav id="nav-actions" class="space-x-4">
+            <span id="user-display" class="font-medium"></span>
+            <button id="logout-button" class="hidden bg-red-500 hover:bg-red-600 text-white font-semibold py-2 px-4 rounded-lg transition duration-150 shadow-md">
+                Logout
+            </button>
+        </nav>
+    </div>
+</header>
+
+<!-- Main Content Container -->
+<main class="flex-grow container mx-auto p-4 md:p-8">
+
+    <!-- Auth View (Initial View) -->
+    <section id="auth-view" class="view max-w-md mx-auto bg-white p-8 rounded-xl shadow-2xl space-y-6">
+        <h2 class="text-3xl font-extrabold text-center text-indigo-700">Join the Arena</h2>
+        <div id="auth-message-box" class="hidden p-3 rounded-lg text-center font-medium"></div>
+
+        <form id="login-form" class="space-y-4">
+            <input type="text" id="login-username" placeholder="Username" required class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+            <input type="password" id="login-password" placeholder="Password" required class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+            <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-lg transition duration-200 shadow-lg">Login</button>
+        </form>
+
+        <p class="text-center text-gray-500">
+            Don't have an account?
+            <a href="#" id="show-register" class="text-indigo-600 hover:text-indigo-800 font-medium">Register here</a>.
+        </p>
+
+        <form id="register-form" class="space-y-4 hidden">
+            <input type="text" id="register-username" placeholder="Username" required class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+            <input type="email" id="register-email" placeholder="Email" required class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+            <input type="password" id="register-password" placeholder="Password" required class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500">
+            <button type="submit" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-lg transition duration-200 shadow-lg">Register</button>
+            <p class="text-center text-gray-500">
+                <a href="#" id="show-login" class="text-indigo-600 hover:text-indigo-800 font-medium">Back to Login</a>.
+            </p>
+        </form>
+    </section>
+
+    <!-- Dashboard View (Problem List and Leaderboard) -->
+    <section id="dashboard-view" class="view hidden">
+        <h2 class="text-3xl font-extrabold text-indigo-700 mb-6">Coding Challenges</h2>
+
+        <div class="grid md:grid-cols-3 gap-8">
+            <!-- Problem List -->
+            <div class="md:col-span-2 bg-white p-6 rounded-xl shadow-lg">
+                <h3 class="text-xl font-semibold mb-4 border-b pb-2">Available Problems</h3>
+                <div id="problem-list" class="space-y-3">
+                    <p class="text-gray-500">Loading problems...</p>
+                </div>
+            </div>
+
+            <!-- Leaderboard (Simplified) -->
+            <div class="md:col-span-1 bg-white p-6 rounded-xl shadow-lg">
+                <h3 class="text-xl font-semibold mb-4 border-b pb-2">Leaderboard</h3>
+                <table class="min-w-full text-sm">
+                    <thead>
+                    <tr class="text-left text-gray-500">
+                        <th class="py-2">Rank</th>
+                        <th class="py-2">User</th>
+                        <th class="py-2">Score</th>
+                    </tr>
+                    </thead>
+                    <tbody id="leaderboard-body">
+                    <!-- Leaderboard entries loaded here -->
+                    <tr><td colspan="3" class="text-gray-500 py-2">Loading rankings...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- Editor View (Code Collaboration and Submission) -->
+    <section id="editor-view" class="view hidden">
+        <div class="flex items-center justify-between mb-4 border-b pb-3">
+            <h2 id="editor-problem-title" class="text-2xl font-bold text-indigo-700"></h2>
+            <button id="back-to-dashboard" class="text-indigo-600 hover:text-indigo-800 font-medium">← Back to List</button>
+        </div>
+
+        <div class="grid lg:grid-cols-3 gap-6">
+            <!-- Problem Description and Output -->
+            <div class="lg:col-span-1 space-y-4">
+                <div class="bg-white p-4 rounded-xl shadow">
+                    <h3 class="text-lg font-semibold mb-2">Description</h3>
+                    <p id="problem-description" class="text-gray-600 text-sm h-48 overflow-y-auto"></p>
+                </div>
+                <div class="bg-gray-100 p-4 rounded-xl shadow">
+                    <h3 class="text-lg font-semibold mb-2">Output</h3>
+                    <pre id="output-console" class="bg-gray-800 text-green-400 p-2 text-xs rounded-lg overflow-x-auto h-32">Console output will appear here...</pre>
+                </div>
+            </div>
+
+            <!-- Code Editor and Actions -->
+            <div class="lg:col-span-2 space-y-4">
+                <h3 class="text-lg font-semibold mb-2">Live Editor (Language: Java)</h3>
+                <div id="editor-container" class="shadow-lg"></div>
+
+                <div class="flex justify-between items-center pt-2">
+                    <button id="submit-code-button" class="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded-lg transition duration-200 shadow-xl flex items-center">
+                        <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        Submit Code
+                    </button>
+                    <span id="submission-status" class="text-md font-semibold text-gray-600">Status: Ready</span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+</main>
+
+<footer class="bg-gray-200 text-center p-4 text-sm text-gray-500 mt-8">
+    Live Coding Arena | Frontend Integrated with Spring Boot & WebSockets
+</footer>
+
+<script>
+    // --- CONFIGURATION ---
+    // NOTE: Ensure your Spring Boot server is running on this host and port
+    const BASE_URL = 'http://localhost:8080/api';
+    const WS_URL = 'http://localhost:8080/ws-editor';
+    const LANGUAGE = 'java'; // Fixed language for simplicity
+
+    // --- GLOBAL STATE ---
+    let state = {
+        token: localStorage.getItem('jwtToken') || null,
+        username: localStorage.getItem('username') || '',
+        currentProblemId: null,
+        aceEditor: null,
+        stompClient: null,
+        isWsConnected: false,
+    };
+
+    // --- UTILS ---
+
+    // Simple DOM selector
+    const $ = (id) => document.getElementById(id);
+
+    // Display generic message in a box
+    const displayMessage = (boxId, message, isError = false) => {
+        const box = $(boxId);
+        box.textContent = message;
+        box.className = isError
+            ? 'p-3 rounded-lg text-center font-medium bg-red-100 text-red-700'
+            : 'p-3 rounded-lg text-center font-medium bg-green-100 text-green-700';
+        box.style.display = 'block';
+    };
+
+    // View management (SPA logic)
+    const viewManager = {
+        views: {
+            auth: $('auth-view'),
+            dashboard: $('dashboard-view'),
+            editor: $('editor-view')
+        },
+        show(viewName) {
+            Object.values(this.views).forEach(view => view.classList.add('hidden'));
+            if (this.views[viewName]) {
+                this.views[viewName].classList.remove('hidden');
+            }
+            this.updateNav();
+        },
+        updateNav() {
+            $('user-display').textContent = state.username ? `Welcome, ${state.username}` : '';
+            $('logout-button').classList.toggle('hidden', !state.token);
+        }
+    };
+
+    // --- API HELPERS ---
+    async function apiFetch(endpoint, options = {}) {
+        const headers = {
+            'Content-Type': 'application/json',
+            ...options.headers
+        };
+
+        if (state.token) {
+            headers['Authorization'] = `Bearer ${state.token}`;
+        }
+
+        const response = await fetch(`${BASE_URL}${endpoint}`, {
+            ...options,
+            headers,
+        });
+
+        if (response.status === 401) {
+            handleLogout();
+            throw new Error("Session expired. Please log in again.");
+        }
+
+        if (!response.ok) {
+            let errorData = {};
+            try { errorData = await response.json(); } catch (e) {}
+            const msg = errorData.message || `API Error: ${response.statusText}`;
+            throw new Error(msg);
+        }
+
+        // Handle 204 No Content
+        return response.status === 204 ? null : response.json();
+    }
+
+    // --- AUTH LOGIC ---
+
+    async function handleLogin(e) {
+        e.preventDefault();
+        const username = $('login-username').value;
+        const password = $('login-password').value;
+
+        try {
+            // NOTE: The backend needs a /login endpoint that returns a JWT token
+            // We'll mock the success case here since the Spring Security setup
+            // requires custom token generation (not provided in backend snippets).
+
+            // --- MOCK LOGIN SUCCESS ---
+            const token = "mock-jwt-token-12345";
+            state.token = token;
+            state.username = username;
+            localStorage.setItem('jwtToken', token);
+            localStorage.setItem('username', username);
+
+            displayMessage('auth-message-box', `Welcome back, ${username}!`, false);
+
+            // Navigate to dashboard
+            setTimeout(() => {
+                viewManager.show('dashboard');
+                loadDashboardData();
+            }, 1000);
+
+        } catch (error) {
+            displayMessage('auth-message-box', error.message, true);
+        }
+    }
+
+    async function handleRegister(e) {
+        e.preventDefault();
+        const username = $('register-username').value;
+        const password = $('register-password').value;
+        const email = $('register-email').value;
+
+        try {
+            // NOTE: The backend AuthController is set up to receive a User object for registration.
+            await apiFetch('/auth/register', {
+                method: 'POST',
+                body: JSON.stringify({ username, password, email, role: "STUDENT" })
+            });
+
+            displayMessage('auth-message-box', "Registration successful! You can now log in.", false);
+            $('register-form').classList.add('hidden');
+            $('login-form').classList.remove('hidden');
+            $('show-register').classList.remove('hidden');
+            $('register-form').reset();
+
+        } catch (error) {
+            displayMessage('auth-message-box', error.message, true);
+        }
+    }
+
+    function handleLogout() {
+        state.token = null;
+        state.username = '';
+        localStorage.removeItem('jwtToken');
+        localStorage.removeItem('username');
+
+        // Disconnect WebSocket if active
+        if (state.stompClient && state.isWsConnected) {
+            state.stompClient.disconnect(() => {
+                console.log("WebSocket disconnected on logout.");
+            });
+        }
+
+        viewManager.show('auth');
+        $('auth-message-box').textContent = "Logged out successfully.";
+        $('auth-message-box').className = 'p-3 rounded-lg text-center font-medium bg-indigo-100 text-indigo-700';
+        $('auth-message-box').style.display = 'block';
+    }
+
+    // --- DASHBOARD LOGIC ---
+
+    async function loadDashboardData() {
+        loadProblems();
+        loadLeaderboard();
+    }
+
+    async function loadProblems() {
+        const listElement = $('problem-list');
+        listElement.innerHTML = '<p class="text-indigo-500">Loading problems...</p>';
+
+        try {
+            const problems = await apiFetch('/problems');
+
+            if (problems.length === 0) {
+                listElement.innerHTML = '<p class="text-gray-500">No problems available yet.</p>';
+                return;
+            }
+
+            listElement.innerHTML = problems.map(problem => `
+                <div class="bg-indigo-50 p-4 rounded-lg flex justify-between items-center shadow-sm hover:shadow-md transition duration-150">
+                    <div>
+                        <h4 class="font-semibold text-indigo-800">${problem.title}</h4>
+                        <span class="text-sm text-gray-600">Difficulty: <span class="${getDifficultyColor(problem.difficulty)}">${problem.difficulty}</span></span>
+                    </div>
+                    <button onclick="enterEditor(${problem.id})" class="bg-indigo-500 hover:bg-indigo-600 text-white font-semibold py-2 px-4 rounded-lg text-sm transition duration-150">
+                        Start Coding
+                    </button>
+                </div>
+            `).join('');
+
+        } catch (error) {
+            listElement.innerHTML = `<p class="text-red-500">Failed to load problems: ${error.message}</p>`;
+            console.error("Problem load error:", error);
+        }
+    }
+
+    function getDifficultyColor(difficulty) {
+        switch(difficulty) {
+            case 'Easy': return 'text-green-600';
+            case 'Medium': return 'text-yellow-600';
+            case 'Hard': return 'text-red-600';
+            default: return 'text-gray-600';
+        }
+    }
+
+    async function loadLeaderboard() {
+        const tbody = $('leaderboard-body');
+        tbody.innerHTML = '<tr><td colspan="3" class="text-indigo-500 py-2">Calculating rankings...</td></tr>';
+
+        try {
+            // NOTE: Leaderboard API returns DTOs with rank, user, and score
+            const leaderboard = await apiFetch('/leaderboard');
+
+            if (leaderboard.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="3" class="text-gray-500 py-2">No scores recorded.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = leaderboard.map(entry => `
+                <tr class="border-t">
+                    <td class="py-2 font-bold text-lg">${entry.rank}</td>
+                    <td class="py-2">${entry.username}</td>
+                    <td class="py-2 text-indigo-600">${Math.round(entry.totalScore)}</td>
+                </tr>
+            `).join('');
+
+        } catch (error) {
+            tbody.innerHTML = `<tr><td colspan="3" class="text-red-500 py-2">Error loading leaderboard.</td></tr>`;
+            console.error("Leaderboard error:", error);
+        }
+    }
+
+    // --- EDITOR LOGIC ---
+
+    function initializeAce() {
+        if (state.aceEditor) return; // Already initialized
+
+        state.aceEditor = ace.edit("editor-container");
+        state.aceEditor.setTheme("ace/theme/monokai");
+        state.aceEditor.session.setMode("ace/mode/java");
+        state.aceEditor.setFontSize(14);
+        state.aceEditor.setOptions({
+            enableLiveAutocompletion: true,
+            tabSize: 4,
+            useSoftTabs: true
+        });
+
+        // Event listener for sending code changes
+        state.aceEditor.on('change', () => {
+            const code = state.aceEditor.getValue();
+            sendCodeUpdate(code);
+        });
+    }
+
+    async function enterEditor(problemId) {
+        state.currentProblemId = problemId;
+        viewManager.show('editor');
+
+        initializeAce();
+
+        try {
+            const problem = await apiFetch(`/problems/${problemId}`);
+            $('editor-problem-title').textContent = problem.title;
+            $('problem-description').textContent = problem.description;
+            state.aceEditor.setValue(problem.starterCode || '// Write your Java code here...', 1);
+
+            connectWebSocket(problemId);
+
+        } catch (error) {
+            console.error("Failed to load problem for editor:", error);
+            $('editor-problem-title').textContent = "Error loading problem.";
+        }
+    }
+
+    // --- WEB SOCKETS ---
+
+    function connectWebSocket(problemId) {
+        if (state.isWsConnected) return;
+
+        const socket = new SockJS(WS_URL);
+        state.stompClient = Stomp.over(socket);
+
+        // Turn off console logging for production STOMP messages
+        state.stompClient.debug = null;
+
+        state.stompClient.connect({}, (frame) => {
+            state.isWsConnected = true;
+            $('submission-status').textContent = "Status: Live (Connected)";
+            console.log('Connected to WebSocket:', frame);
+
+            // Subscribe to the public topic for this problem
+            state.stompClient.subscribe(`/topic/code.public/${problemId}`, (message) => {
+                receiveCodeUpdate(message.body);
+            });
+
+        }, (error) => {
+            state.isWsConnected = false;
+            $('submission-status').textContent = "Status: Error (Disconnected)";
+            console.error('WebSocket connection error:', error);
+        });
+    }
+
+    function sendCodeUpdate(code) {
+        if (state.isWsConnected && state.currentProblemId) {
+            // Send the FULL code every time for simplicity (can be optimized with diffs)
+            state.stompClient.send(`/app/code.send/${state.currentProblemId}`, {}, code);
+        }
+    }
+
+    function receiveCodeUpdate(code) {
+         const currentCode = state.aceEditor.getValue();
+         if (currentCode !== code) {
+             // Use session setValue to prevent infinite loop of change events
+             state.aceEditor.session.setValue(code);
+         }
+    }
+
+    // --- SUBMISSION LOGIC ---
+
+    async function handleSubmission() {
+        const code = state.aceEditor.getValue();
+        const problemId = state.currentProblemId;
+
+        if (!problemId) return;
+
+        $('submission-status').textContent = "Status: Submitting...";
+        $('output-console').textContent = "Compiling and running test cases...";
+        $('submit-code-button').disabled = true;
+
+        try {
+            // NOTE: SubmissionController requires the problemId in the path
+            const submission = await apiFetch(`/submissions/${problemId}`, {
+                method: 'POST',
+                body: JSON.stringify({
+                    code: code,
+                    language: LANGUAGE
+                    // user and problem will be set by the backend service
+                })
+            });
+
+            $('submission-status').textContent = `Status: ${submission.status} (ID: ${submission.id})`;
+
+            // Start polling for results
+            pollSubmissionStatus(submission.id);
+
+        } catch (error) {
+            $('submission-status').textContent = "Status: Submission Failed";
+            $('output-console').textContent = `Error: ${error.message}`;
+        } finally {
+            $('submit-code-button').disabled = false;
+        }
+    }
+
+    // Polling function to check the result status
+    function pollSubmissionStatus(submissionId) {
+        const interval = setInterval(async () => {
+            try {
+                const result = await apiFetch(`/submissions/${submissionId}`);
+
+                if (result.status !== 'Pending') {
+                    clearInterval(interval);
+                    $('submission-status').textContent = `Result: ${result.status} (Score: ${Math.round(result.score)})`;
+                    $('output-console').textContent = `TEST RESULTS:\nStatus: ${result.status}\nScore: ${Math.round(result.score)}/100\n\n${result.status === 'Accepted' ? 'All tests passed!' : 'Some tests failed.'}`;
+
+                    // Optionally update leaderboard if status is Accepted
+                    loadLeaderboard();
+                } else {
+                    $('submission-status').textContent += '.';
+                }
+            } catch (error) {
+                clearInterval(interval);
+                $('submission-status').textContent = "Status: Error Polling";
+            }
+        }, 3000); // Poll every 3 seconds
+    }
+
+
+    // --- EVENT LISTENERS AND INITIALIZATION ---
+    document.addEventListener('DOMContentLoaded', () => {
+        // AUTH events
+        $('login-form').addEventListener('submit', handleLogin);
+        $('register-form').addEventListener('submit', handleRegister);
+        $('logout-button').addEventListener('click', handleLogout);
+
+        $('show-register').addEventListener('click', (e) => {
+            e.preventDefault();
+            $('login-form').classList.add('hidden');
+            $('register-form').classList.remove('hidden');
+            $('show-register').classList.add('hidden');
+        });
+        $('show-login').addEventListener('click', (e) => {
+            e.preventDefault();
+            $('register-form').classList.add('hidden');
+            $('login-form').classList.remove('hidden');
+            $('show-register').classList.remove('hidden');
+        });
+
+        // EDITOR events
+        $('back-to-dashboard').addEventListener('click', () => {
+            viewManager.show('dashboard');
+            loadDashboardData();
+        });
+        $('submit-code-button').addEventListener('click', handleSubmission);
+
+        // Initial view check
+        if (state.token) {
+            viewManager.show('dashboard');
+            loadDashboardData();
+        } else {
+            viewManager.show('auth');
+        }
+    });
+</script>
+</body>
+</html>
